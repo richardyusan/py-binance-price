@@ -1,6 +1,6 @@
 # Binance Price Viewer
 
-**Fast, dependency-free Python desktop app for live Binance spot prices — favorites list, candlestick charts with Bollinger Bands / MA / EMA / RSI / MACD, encrypted DNS (DoH / DoT) with automatic fallback, HTTP / SOCKS5 proxy support, a system tray icon and a data-saving pause.**
+**Fast, dependency-free Python desktop app for live Binance spot and perpetual futures prices — favorites list, candlestick charts with Bollinger Bands / MA / EMA / RSI / MACD, encrypted DNS (DoH / DoT) with automatic fallback, HTTP / SOCKS5 proxy support, a system tray icon and a data-saving pause.**
 
 Pure Python standard library (Tkinter + `http.client`): no `pip install`, starts in under a second.
 
@@ -10,6 +10,7 @@ Pure Python standard library (Tkinter + `http.client`): no `pip install`, starts
 
 - **Live prices for your favorite tickers**: last price, 24h change / %, high, low and quote volume. All favorites are fetched in one batched request over a keep-alive HTTPS connection on a background thread, so the UI never freezes. Refresh interval is adjustable down to 250 ms.
 - **Favorites management**: add symbols with autocomplete (`BTC` → `BTCUSDT`), remove, reorder (▲/▼), sort by any column. Rows flash green/red when the price changes.
+- **Spot and perpetual futures together**: futures symbols are shown with a `PERP:` prefix (`PERP:BTCUSDT`), so they're never confused with the spot pair of the same name. Type `PERP BTCUSDT`, `PERP:BTC` or `BTCUSDT.P`. Futures prices and charts come from the USDⓈ-M futures API.
 - **Price chart** (toggle with the **Chart** button or `Ctrl+G`, off by default)
   - Candles or line, intervals 1m / 5m / 15m / 1h / 4h / 1d / 1w
   - Indicators: **Bollinger Bands (20, 2)**, MA (7/25/99), EMA (12/26), Volume, RSI (14), MACD (12, 26, 9)
@@ -70,6 +71,7 @@ The script installs PyInstaller into an isolated `.venv-build`, embeds the icon 
 | Action | How |
 |---|---|
 | Add a favorite | Type a symbol in **Symbol** and press Enter or click **Add** |
+| Add a futures (perpetual) favorite | Type it with `PERP` in front: `PERP BTCUSDT`, `PERP:BTC` or `BTCUSDT.P` |
 | Remove / reorder | Select rows, then **Remove** / Delete key, or ▲ ▼ |
 | Sort | Click a column header (click again to reverse) |
 | Show chart | **Chart** button, **View → Show chart** or `Ctrl+G`, then click a ticker |
@@ -124,6 +126,17 @@ Username and password are optional (HTTP Basic or SOCKS5 login). They are saved 
 
 Use **Test connection** to check a setup before applying it.
 
+### Spot and futures symbols
+
+| You type | Added as | Market |
+|---|---|---|
+| `BTCUSDT`, `BTC`, `btc/usdt` | `BTCUSDT` | Spot |
+| `PERP BTCUSDT`, `PERP:BTC`, `perp-btcusdt`, `BTCUSDT.P`, `BTCUSDT PERP` | `PERP:BTCUSDT` | USDⓈ-M perpetual futures |
+
+Typing just `PERP` in the Symbol box lists every perpetual contract. With other text, the dropdown shows the USDT spot pair and its `PERP:` contract first. Double-clicking a `PERP:` row opens the futures page on binance.com.
+
+Futures data comes from `fapi.binance.com`. It uses the same DNS fallback and proxy settings as spot, and the status bar shows `+ fapi.binance.com` while futures are loaded. Futures prices are fetched with one small request per contract (up to 10 contracts; with more, one request covers all of them), so each `PERP:` favorite adds about 1 KB per refresh. If the futures API is unavailable (for example with `api.binance.us`), spot prices keep working.
+
 ## System tray and power saving
 
 <img src="docs/screenshots/tray.png" alt="Window and tray settings" width="420">
@@ -147,7 +160,7 @@ The tray icon uses the Windows API directly, so it needs no extra packages. On o
 
 ```json
 {
-  "favorites": ["BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT"],
+  "favorites": ["BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT", "PERP:BTCUSDT"],
   "refresh_ms": 1000,
   "api_host": "data-api.binance.vision",
   "dns_provider": "cloudflare",
@@ -178,6 +191,7 @@ The tray icon uses the Windows API directly, so it needs no extra packages. On o
 
 | Key | Values |
 |---|---|
+| `favorites` | Spot symbols, and futures with the `PERP:` prefix |
 | `dns_provider` | `cloudflare`, `google`, `quad9`, `adguard`, `opendns`, `system`, `custom` |
 | `dns_mode` | `doh`, `dot`, `udp` |
 | `dns_custom` | Comma-separated resolver IPs, used when `dns_provider` is `custom` |
@@ -194,7 +208,7 @@ Use **File → Save config as…** to keep several configs, for example `majors.
 ```
 binance_viewer.py        main window: favorites table, menus, settings, about box, config
 chart.py                 Canvas chart widget and indicator math (BB, SMA, EMA, RSI, MACD)
-net.py                   DNS resolver (DoH / DoT / UDP), proxy (HTTP / SOCKS5), HTTPS client, workers
+net.py                   DNS resolver (DoH / DoT / UDP), proxy (HTTP / SOCKS5), spot + futures clients, workers
 tray.py                  Windows system-tray icon (ctypes, no dependencies)
 BinancePriceViewer.pyw   console-less launcher (double-click)
 run.bat                  batch launcher using the py launcher

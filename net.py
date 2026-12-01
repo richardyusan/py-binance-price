@@ -31,6 +31,40 @@ USER_AGENT = "binance-price-viewer/1.1"
 MAX_SYMBOLS_PER_REQUEST = 100
 MIN_REFRESH_MS = 250
 
+# USD-M perpetual futures. In the app they are written with a "PERP:" prefix
+# (e.g. PERP:BTCUSDT) so they never clash with the spot symbol of the same name.
+FUTURES_HOST = "fapi.binance.com"
+PERP_PREFIX = "PERP:"
+PERP_SINGLE_MAX = 10   # up to this many perps: one small request each, else fetch all
+
+
+def is_perp(symbol: str) -> bool:
+    return symbol.startswith(PERP_PREFIX)
+
+
+def raw_symbol(symbol: str) -> str:
+    """PERP:BTCUSDT -> BTCUSDT (spot symbols are returned unchanged)."""
+    return symbol[len(PERP_PREFIX):] if is_perp(symbol) else symbol
+
+
+def normalize_symbol(text: str) -> str:
+    """User input -> canonical symbol. Futures can be typed as PERP:BTCUSDT,
+    PERP BTCUSDT, PERP-BTCUSDT, PERP/BTCUSDT, BTCUSDT.P or BTCUSDT PERP."""
+    t = " ".join(str(text).upper().split())
+    perp = False
+    for pre in ("PERP:", "PERP ", "PERP-", "PERP/", "PERP_", "PERP."):
+        if t.startswith(pre):
+            t, perp = t[len(pre):], True
+            break
+    for suf in (".P", " PERP", "-PERP", ":PERP"):
+        if t.endswith(suf):
+            t, perp = t[:-len(suf)], True
+            break
+    t = "".join(ch for ch in t if ch.isalnum() or ch == "_")
+    if t == "PERP":
+        return PERP_PREFIX
+    return (PERP_PREFIX + t) if perp else t
+
 # Approximate HTTP traffic of this session (bodies + headers, excluding TLS).
 TRAFFIC = {"down": 0, "up": 0, "requests": 0}
 _traffic_lock = threading.Lock()
@@ -611,6 +645,43 @@ class BinanceClient:
                 for r in rows]
 
 
+class FuturesClient(BinanceClient):
+    """USD-M futures REST API (fapi). Symbols in and out carry the PERP: prefix."""
+
+    def exchange_info(self) -> dict[str, dict]:
+        data = self._get("/fapi/v1/exchangeInfo")
+        out = {}
+        for s in data.get("symbols", []):
+            if s.get("contractType") != "PERPETUAL" or s.get("status") != "TRADING":
+                continue
+            tick = None
+            for f in s.get("filters", []):
+                if f.get("filterType") == "PRICE_FILTER":
+                    tick = Decimal(f["tickSize"]).normalize()
+            out[PERP_PREFIX + s["symbol"]] = {"tick": tick, "base": s.get("baseAsset", ""),
+                                              "quote": s.get("quoteAsset", ""), "futures": True}
+        return out
+
+    def tickers(self, symbols: list[str]) -> list[dict]:
+        raw = [raw_symbol(s) for s in symbols]
+        rows = []
+        if len(raw) <= PERP_SINGLE_MAX:
+            for sym in raw:  # fapi has no multi-symbol filter: one small request each
+                try:
+                    rows.append(self._get(f"/fapi/v1/ticker/24hr?symbol={sym}"))
+                except RuntimeError:
+                    pass  # unknown / delisted symbol (HTTP 400): skip it
+        else:
+            want = set(raw)
+            rows = [r for r in self._get("/fapi/v1/ticker/24hr") if r.get("symbol") in want]
+        return [dict(r, symbol=PERP_PREFIX + r["symbol"]) for r in rows]
+
+    def klines(self, symbol: str, interval: str, limit: int = 500) -> list[tuple]:
+        rows = self._get(f"/fapi/v1/klines?symbol={raw_symbol(symbol)}&interval={interval}&limit={limit}")
+        return [(r[0], float(r[1]), float(r[2]), float(r[3]), float(r[4]), float(r[5]), r[6])
+                for r in rows]
+
+
 # --------------------------------------------------------------------------
 # Background workers
 # --------------------------------------------------------------------------
@@ -624,7 +695,7 @@ class _Worker(threading.Thread):
         self._proxy = proxy
         self._paused = False
         self._net_gen = 0
-        self._client: BinanceClient | None = None
+        self._clients: dict[str, BinanceClient] = {}   # "spot" / "futures"
         self._client_gen = -1
         self._wake = threading.Event()
         self._stop_evt = threading.Event()
@@ -642,11 +713,18 @@ class _Worker(threading.Thread):
         self._paused = bool(paused)
         self._wake.set()
 
+    @property
+    def _client(self) -> BinanceClient | None:
+        return self._clients.get("spot") or self._clients.get("futures")
+
+    def _close_clients(self):
+        for c in self._clients.values():
+            c.close()
+
     def _idle_while_paused(self) -> bool:
         if not self._paused:
             return False
-        if self._client:
-            self._client.close()
+        self._close_clients()
         self._sleep(3600)  # until resumed, reconfigured or stopped
         return True
 
@@ -657,15 +735,21 @@ class _Worker(threading.Thread):
         self._stop_evt.set()
         self._wake.set()
 
-    def _get_client(self) -> BinanceClient:
+    def _get_client(self, market: str = "spot") -> BinanceClient:
         with self._lock:
             gen, host, resolver, proxy = self._net_gen, self._host, self._resolver, self._proxy
-        if self._client is None or self._client_gen != gen:
-            if self._client:
-                self._client.close()
-            self._client = BinanceClient(host, resolver, proxy=proxy)
+        if self._client_gen != gen:
+            self._close_clients()
+            self._clients = {}
             self._client_gen = gen
-        return self._client
+        client = self._clients.get(market)
+        if client is None:
+            if market == "futures":
+                client = FuturesClient(FUTURES_HOST, resolver, proxy=proxy)
+            else:
+                client = BinanceClient(host, resolver, proxy=proxy)
+            self._clients[market] = client
+        return client
 
     def _sleep(self, seconds: float):
         self._wake.wait(max(0.0, seconds))
@@ -697,42 +781,63 @@ class PriceWorker(_Worker):
                 continue
             with self._lock:
                 symbols, interval = list(self._symbols), self._interval
-            client = self._get_client()
+            spot_syms = [x for x in symbols if not is_perp(x)]
+            perp_syms = [x for x in symbols if is_perp(x)]
             started = time.perf_counter()
-            try:
-                data = client.tickers(symbols) if symbols else []
-                latency = (time.perf_counter() - started) * 1000
+            data, errors = [], []
+            spot = self._get_client("spot")
+            if spot_syms or not perp_syms:
+                try:
+                    data += spot.tickers(spot_syms) if spot_syms else []
+                except Exception as e:
+                    errors.append(str(e))
+                    spot.close()
+            fut = self._get_client("futures") if perp_syms else None
+            if fut:
+                try:
+                    data += fut.tickers(perp_syms)
+                except Exception as e:
+                    errors.append(f"futures: {e}")
+                    fut.close()
+            latency = (time.perf_counter() - started) * 1000
+            if data or not errors:
                 self.out_q.put(("tickers", data, latency))
-            except Exception as e:
-                self.out_q.put(("error", str(e)))
-                client.close()
-            conn = dict(client.conn_info) if client.conn_info else None
+            if errors:
+                self.out_q.put(("error", "; ".join(errors)))
+            main = spot if spot.conn_info or not fut else fut
+            conn = dict(main.conn_info) if main.conn_info else None
+            if conn is not None and fut and fut is not main and fut.conn_info:
+                conn["futures"] = fut.host
             if conn != last_conn:
                 last_conn = conn
                 self.out_q.put(("conn", conn))
             if self._info_gen != self._client_gen:
-                # The symbol list is large (several seconds): load it on a
-                # side thread so price updates aren't held up.
+                # The symbol lists are large: load them on a side thread so
+                # price updates aren't held up.
                 self._info_gen = self._client_gen
                 threading.Thread(target=self._load_exchange_info, daemon=True,
-                                 args=(self._client_gen, client.host, client.resolver,
-                                       client.proxy)).start()
+                                 args=(self._client_gen, spot.host, spot.resolver,
+                                       spot.proxy)).start()
             self._sleep(interval - (time.perf_counter() - started))
-        if self._client:
-            self._client.close()
+        self._close_clients()
 
     def _load_exchange_info(self, gen: int, host: str, resolver: Resolver, proxy: Proxy | None):
-        client = BinanceClient(host, resolver, timeout=20, proxy=proxy)
-        try:
-            info = client.exchange_info()
-            if gen == self._client_gen:
-                self.out_q.put(("exchange_info", info))
-        except Exception as e:
-            if gen == self._client_gen:
-                self._info_gen = -1  # retry on next cycle
-                self.out_q.put(("error", f"symbol list: {e}"))
-        finally:
-            client.close()
+        """Spot and futures symbol lists, sent as ("exchange_info", market, info)."""
+        for market, client in (("spot", BinanceClient(host, resolver, timeout=20, proxy=proxy)),
+                               ("futures", FuturesClient(FUTURES_HOST, resolver, timeout=20, proxy=proxy))):
+            try:
+                info = client.exchange_info()
+                if gen == self._client_gen:
+                    self.out_q.put(("exchange_info", market, info))
+            except Exception as e:
+                if gen == self._client_gen:
+                    if market == "spot":
+                        self._info_gen = -1  # retry on next cycle
+                        self.out_q.put(("error", f"symbol list: {e}"))
+                    else:  # futures may be unavailable (e.g. Binance.US): spot keeps working
+                        self.out_q.put(("exchange_info_failed", market, str(e)))
+            finally:
+                client.close()
 
 
 class ChartWorker(_Worker):
@@ -780,7 +885,7 @@ class ChartWorker(_Worker):
             with self._lock:
                 target = self._target
             if target:
-                client = self._get_client()
+                client = self._get_client("futures" if is_perp(target[0]) else "spot")
                 try:
                     candles = self._fetch(client, target)
                     self.out_q.put(("klines", target[0], target[1], candles))
@@ -790,8 +895,7 @@ class ChartWorker(_Worker):
                 self._sleep(self.REFRESH_S)
             else:
                 self._sleep(3600)
-        if self._client:
-            self._client.close()
+        self._close_clients()
 
 
 if __name__ == "__main__":  # quick manual test: py net.py

@@ -33,11 +33,12 @@ from tkinter import filedialog, messagebox, ttk
 
 from chart import DEFAULT_INDICATORS, PriceChart
 import tray
-from net import (DNS_MODES, DNS_PROVIDERS, MIN_REFRESH_MS, PROXY_TYPES, TRAFFIC, BinanceClient,
-                 ChartWorker, PriceWorker, Resolver, make_proxy, system_proxy)
+from net import (DNS_MODES, DNS_PROVIDERS, MIN_REFRESH_MS, PERP_PREFIX, PROXY_TYPES, TRAFFIC,
+                 BinanceClient, ChartWorker, PriceWorker, Resolver, is_perp, make_proxy,
+                 normalize_symbol, raw_symbol, system_proxy)
 
 APP_NAME = "Binance Price Viewer"
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 APP_AUTHOR = "richardyusan"
 APP_URL = "https://github.com/richardyusan/py-binance-price"
 
@@ -167,6 +168,7 @@ class App(tk.Tk):
 
         self.exchange: dict[str, dict] = {}
         self.all_symbols: list[str] = []
+        self.loaded_markets: set[str] = set()   # "spot" / "futures" symbol lists received
         self.last_prices: dict[str, Decimal] = {}
         self.raw_rows: dict[str, dict] = {}
         self.flash_jobs: dict[str, str] = {}
@@ -452,6 +454,8 @@ class App(tk.Tk):
         self.symbol_box.bind("<Return>", lambda e: self.add_favorite())
         self.symbol_box.bind("<KeyRelease>", self._on_symbol_typed)
         self.symbol_box.bind("<<ComboboxSelected>>", lambda e: self.add_favorite())
+        self.symbol_box.bind("<FocusIn>", lambda e: self.var_status.set(
+            "Spot: BTCUSDT (or BTC)   ·   Futures: PERP BTCUSDT, PERP:BTC or BTCUSDT.P"))
 
         ttk.Button(bar, text="Add", style="Accent.TButton", command=self.add_favorite).pack(side="left")
         ttk.Button(bar, text="Remove", command=self.remove_selected).pack(side="left", padx=(6, 0))
@@ -604,7 +608,8 @@ class App(tk.Tk):
             route = [info["ip"]] if info["ip"] else []
             if info.get("proxy"):
                 route.append(f"via {info['proxy']}")
-            self.var_conn_api.set(f"https://{info['host']}  ({', '.join(route)})")
+            extra = f"  + {info['futures']}" if info.get("futures") else ""
+            self.var_conn_api.set(f"https://{info['host']}  ({', '.join(route)}){extra}")
             # The server that actually answered (may be a fallback, e.g. DoT).
             self.var_conn_dns.set(info["dns"])
         else:
@@ -634,7 +639,7 @@ class App(tk.Tk):
         cfg.update(data)
         favs = []
         for s in cfg.get("favorites") or []:
-            s = str(s).strip().upper()
+            s = normalize_symbol(s)
             if s and s not in favs:
                 favs.append(s)
         cfg["favorites"] = favs
@@ -775,15 +780,17 @@ class App(tk.Tk):
         self._mark_dirty()
 
     def add_favorite(self):
-        s = self.var_symbol.get().strip().upper().replace("/", "").replace("-", "")
-        if not s:
+        s = normalize_symbol(self.var_symbol.get())
+        if not s or s == PERP_PREFIX:
             return
-        if self.exchange and s not in self.exchange:
-            # Allow shorthand like "BTC" -> BTCUSDT
+        market = "futures" if is_perp(s) else "spot"
+        if market in self.loaded_markets and s not in self.exchange:
+            # Allow shorthand like "BTC" -> BTCUSDT, "PERP BTC" -> PERP:BTCUSDT
             if s + "USDT" in self.exchange:
                 s += "USDT"
             else:
-                self.var_status.set(f"Unknown symbol: {s}")
+                kind = "futures (perpetual)" if market == "futures" else "spot"
+                self.var_status.set(f"Unknown {kind} symbol: {s}")
                 self.bell()
                 return
         if self.tree.exists(s):
@@ -828,13 +835,28 @@ class App(tk.Tk):
     def _on_symbol_typed(self, event):
         if event.keysym in ("Return", "Up", "Down", "Escape", "Tab"):
             return
-        text = self.var_symbol.get().strip().upper()
+        text = self.var_symbol.get().strip()
         if not text or not self.all_symbols:
             self.symbol_box["values"] = ()
             return
-        starts = [s for s in self.all_symbols if s.startswith(text)]
-        contains = [s for s in self.all_symbols if text in s and not s.startswith(text)] if len(starts) < 40 else []
-        self.symbol_box["values"] = (starts + contains)[:60]
+        q = normalize_symbol(text)
+        perp_only = is_perp(q)  # "PERP", "PERP BTC", "BTC.P"... (PERPUSDT stays spot)
+        needle = raw_symbol(q)
+        groups = ([], [], [], [])  # spot starts, perp starts, spot contains, perp contains
+        for sym in self.all_symbols:
+            perp = is_perp(sym)
+            if perp_only and not perp:
+                continue
+            name = raw_symbol(sym)
+            if name.startswith(needle):
+                groups[1 if perp else 0].append(sym)
+            elif needle in name:
+                groups[3 if perp else 2].append(sym)
+        # The most likely picks first: exact match and the USDT pair, spot then PERP.
+        top = [x for x in (needle, needle + "USDT", PERP_PREFIX + needle, PERP_PREFIX + needle + "USDT")
+               if x in self.exchange and (is_perp(x) or not perp_only)]
+        rest = [x for g in groups for x in g if x not in top]
+        self.symbol_box["values"] = (top + rest)[:60]
 
     # ---------------- Settings ----------------
     def _on_refresh_changed(self):
@@ -904,6 +926,7 @@ class App(tk.Tk):
         self.conn_info = None
         self.last_error = None
         self.exchange.clear()
+        self.loaded_markets.clear()
         self.worker.set_network(host, self.resolver, self.proxy)
         self.chart_worker.set_network(host, self.resolver, self.proxy)
         self._update_conn_bar()
@@ -1261,10 +1284,16 @@ class App(tk.Tk):
                         self.last_error = None
                         self._update_conn_bar()
                 elif kind == "exchange_info":
-                    self.exchange = msg[1]
-                    self.all_symbols = sorted(self.exchange)
+                    market, info = msg[1], msg[2]
+                    keep_perp = market == "spot"
+                    self.exchange = {k: v for k, v in self.exchange.items() if is_perp(k) == keep_perp}
+                    self.exchange.update(info)
+                    self.loaded_markets.add(market)
+                    self.all_symbols = sorted(self.exchange, key=lambda k: (is_perp(k), k))
                     self._drop_unknown_favorites()
                     self.chart.schedule_redraw()  # axis labels can now use tick sizes
+                elif kind == "exchange_info_failed":
+                    self.var_status.set(f"Futures symbol list unavailable: {msg[2]}")
                 elif kind == "conn":
                     self.conn_info = msg[1]
                     self._update_conn_bar()
@@ -1283,7 +1312,8 @@ class App(tk.Tk):
         self._drain_job = self.after(30, self._drain_queue)
 
     def _drop_unknown_favorites(self):
-        bad = [s for s in self.tree.get_children() if s not in self.exchange]
+        bad = [s for s in self.tree.get_children() if s not in self.exchange
+               and ("futures" if is_perp(s) else "spot") in self.loaded_markets]
         if bad:
             for s in bad:
                 self.tree.delete(s)
@@ -1366,6 +1396,9 @@ class App(tk.Tk):
         if not sel:
             return
         s = sel[0]
+        if is_perp(s):
+            webbrowser.open(f"https://www.binance.com/en/futures/{raw_symbol(s)}")
+            return
         info = self.exchange.get(s)
         pair = f"{info['base']}_{info['quote']}" if info else s
         webbrowser.open(f"https://www.binance.com/en/trade/{pair}?type=spot")
