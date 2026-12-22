@@ -3,6 +3,12 @@
 The desktop app as a native window on Android: live watchlist, candlestick charts, encrypted DNS and proxy
 support. `net.py` is used unchanged; the user interface is new and made for touch.
 
+| Watchlist | Chart | Settings |
+|---|---|---|
+| <img src="../docs/screenshots/termux-list.png" alt="Watchlist with live prices" width="260"> | <img src="../docs/screenshots/termux-chart.png" alt="Chart with Bollinger Bands, volume, RSI and MACD" width="260"> | <img src="../docs/screenshots/termux-settings.png" alt="Settings" width="260"> |
+
+![Chart in landscape](../docs/screenshots/termux-landscape.png)
+
 ## Install
 
 Needs [Termux](https://github.com/termux/termux-app), [Termux:GUI](https://github.com/termux/termux-gui) and
