@@ -166,9 +166,14 @@ class Theme:
             while size > 9 and self.width(text, size, bold) > max_w:
                 size -= 0.5
             if self.width(text, size, bold) > max_w:
-                while text and self.width(text + "…", size, bold) > max_w:
-                    text = text[:-1]
-                text += "…"
+                low, high = 0, len(text)  # the longest part that fits; errors can be 600 characters long
+                while low < high:
+                    mid = (low + high + 1) // 2
+                    if self.width(text[:mid] + "…", size, bold) > max_w:
+                        high = mid - 1
+                    else:
+                        low = mid
+                text = text[:low] + "…"
         f = self.font(size, bold, text)
         d.text((x, y), text, font=f, fill=rgba(color), anchor=anchor)
         return f.getlength(text)

@@ -253,6 +253,16 @@ class Protocol(unittest.TestCase):
             back = Image.open(io.BytesIO(gui.to_png(im)))
             self.assertEqual(back.convert("RGBA").tobytes(), im.convert("RGBA").tobytes())
 
+    def test_long_error_is_cut_quickly(self):
+        import draw
+        th = draw.Theme(1080, 2200, 2.3, 1.0)
+        _im, d = th.canvas(1080, 100)
+        text = "DNS lookup failed: " + "; ".join(f"10.0.0.{i}/doh: timed out" for i in range(24))
+        with mock.patch.object(th, "width", wraps=th.width) as width:
+            drawn = th.text(d, 0, 50, text, 11.5, "#ffffff", max_w=700)
+        self.assertLess(width.call_count, 30)  # this runs on every redraw while offline
+        self.assertTrue(600 < drawn <= 700, drawn)
+
     def test_buffers_are_used_again(self):
         conn = mock.Mock()
         pool = gui.BufferPool(conn)
