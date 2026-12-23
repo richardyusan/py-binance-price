@@ -148,11 +148,13 @@ class Theme:
             except OSError:
                 continue
             if bold and not cjk:
-                try:  # Android's Roboto is a variable font
+                try:  # Android's Roboto is a variable font since Android 12
                     f.set_variation_by_axes([700 if b"eight" in (a["name"] or b"") else a["default"]
                                              for a in f.get_variation_axes()])
                 except (OSError, NotImplementedError, TypeError):
-                    pass
+                    heavy = path.replace("-Regular", "").replace(".ttf", "-Bold.ttf")
+                    if os.path.exists(heavy):
+                        f = ImageFont.truetype(heavy, px, layout_engine=ImageFont.Layout.BASIC)
             return f
         return ImageFont.load_default(px)
 

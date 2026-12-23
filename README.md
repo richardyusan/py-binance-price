@@ -31,6 +31,11 @@ Get **`BinancePriceViewer.exe`** from the [latest release](https://github.com/ri
 
 > The exe isn't code-signed, so Windows SmartScreen may show "Windows protected your PC". Click **More info → Run anyway**, or run from source as described below.
 
+## Android
+
+- **[APK](android/README.md)**: a normal Android app, nothing else to install
+- **[Termux:GUI](termux/README.md)**: the same app inside Termux
+
 ## Requirements (running from source)
 
 - Windows 10/11 (also runs on macOS/Linux with Python + Tk)
