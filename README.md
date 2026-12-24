@@ -31,10 +31,15 @@ Get **`BinancePriceViewer.exe`** from the [latest release](https://github.com/ri
 
 > The exe isn't code-signed, so Windows SmartScreen may show "Windows protected your PC". Click **More info → Run anyway**, or run from source as described below.
 
-## Android
+## Download (Android APK)
 
-- **[APK](android/README.md)**: a normal Android app, nothing else to install
-- **[Termux:GUI](termux/README.md)**: the same app inside Termux
+Get **`BinancePrice-<version>-arm64.apk`** from the [latest release](https://github.com/richardyusan/py-binance-price/releases/latest), open it on the phone and allow the installation when Android asks. It needs Android 7 or newer on a 64-bit ARM phone, and nothing else. More in [android/README.md](android/README.md).
+
+| Watchlist | Chart |
+|---|---|
+| <img src="docs/screenshots/android-list.png" alt="Android app: watchlist with live prices" width="260"> | <img src="docs/screenshots/android-chart.png" alt="Android app: chart with Bollinger Bands and volume" width="260"> |
+
+The same app also runs inside Termux, see [termux/README.md](termux/README.md).
 
 ## Requirements (running from source)
 
@@ -220,6 +225,8 @@ run.bat                  batch launcher using the py launcher
 create_shortcut.ps1      creates Desktop / Start Menu shortcuts
 make_icon.ps1            regenerates icon.ico / icon.png
 build_exe.ps1            builds the standalone exe with PyInstaller
+termux/                  Android version for Termux:GUI, with its own interface; uses net.py
+android/                 builds the Android APK from termux/ and net.py
 docs/screenshots/        README images
 ```
 
