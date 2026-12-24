@@ -1,10 +1,35 @@
-# Binance Price Viewer
+<p align="center">
+  <img src="icon.png" width="96" alt="Binance Price Viewer icon">
+</p>
 
-**Fast, dependency-free Python desktop app for live Binance spot and perpetual futures prices — favorites list, candlestick charts with Bollinger Bands / MA / EMA / RSI / MACD, encrypted DNS (DoH / DoT) with automatic fallback, HTTP / SOCKS5 proxy support, a system tray icon and a data-saving pause.**
+<h1 align="center">Binance Price Viewer</h1>
 
-Pure Python standard library (Tkinter + `http.client`): no `pip install`, starts in under a second.
+<p align="center">
+  Live Binance <b>spot and perpetual futures</b> prices on Windows and Android.<br>
+  Favorites, candlestick charts with indicators, encrypted DNS and proxy support, in pure Python.
+</p>
+
+<p align="center">
+  <a href="https://github.com/richardyusan/py-binance-price/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/richardyusan/py-binance-price"></a>
+  <img alt="Python: 3.9+" src="https://img.shields.io/badge/Python-3.9%2B-3776AB?logo=python&logoColor=white">
+  <img alt="platform: Windows | Android" src="https://img.shields.io/badge/platform-Windows%20%7C%20Android-0078D6">
+  <img alt="dependencies: none" src="https://img.shields.io/badge/dependencies-none-2ea44f">
+</p>
+
+<p align="center">
+  <a href="#features">Features</a> ·
+  <a href="#download-windows-exe">Windows</a> ·
+  <a href="#download-android-apk">Android</a> ·
+  <a href="#getting-started-windows">From source</a> ·
+  <a href="#project-layout">Project layout</a>
+</p>
 
 ![Main window](docs/screenshots/main.png)
+
+- **Nothing to install.** One `.exe` or one APK. From source it needs only the Python standard library: no `pip install`.
+- **Starts in under a second** and stops using the network while it is hidden, minimized or paused.
+- **Works where Binance is blocked by DNS**: encrypted DNS (DoH / DoT) with automatic fallback, or an HTTP / SOCKS5 proxy.
+- **No account.** It reads public market data only and never places orders.
 
 ## Features
 
