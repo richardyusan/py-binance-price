@@ -4,10 +4,16 @@ The [Termux version](../termux/README.md) as a normal Android app: one APK, no T
 the same watchlist, charts, encrypted DNS and proxy settings. Python is included in the APK
 ([Chaquopy](https://chaquo.com/chaquopy/)).
 
+| Watchlist | Chart |
+|---|---|
+| <img src="../docs/screenshots/android-list.png" alt="Watchlist with live prices" width="260"> | <img src="../docs/screenshots/android-chart.png" alt="Chart with Bollinger Bands and volume" width="260"> |
+
 ## Install
 
-Needs Android 7 or newer on a 64-bit ARM phone (nearly all phones since 2017). Copy the APK to the phone, open it,
-and allow the installation from this source when Android asks. An update is installed over the old version; coins and
+Needs Android 7 or newer on a 64-bit ARM phone (nearly all phones since 2017). Download
+`BinancePrice-<version>-arm64.apk` from the
+[latest release](https://github.com/richardyusan/py-binance-price/releases/latest), open it, and allow the
+installation from this source when Android asks. An update is installed over the old version; coins and
 settings are kept, as long as both APKs are signed with the same key.
 
 The only permission is internet access. Updates stop while the app is not visible. See
