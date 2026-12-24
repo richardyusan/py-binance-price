@@ -167,6 +167,10 @@ class Canvas:
                 raise ValueError(f"image {img.size} for a canvas of {(self.w, self.h)}")
             self.w, self.h = img.size
             self.view.setdimensions(self.w, self.h, px=True)
+        show_pixels = getattr(self.act.c, "show_pixels", None)
+        if show_pixels:  # the APK (android/) has the views in its own process
+            show_pixels(self.id, img)
+            return
         first = self.pool is not None and self._buffer is None
         if first:
             self._buffer = self.pool.take(self.w, self.h)

@@ -9,6 +9,8 @@ support. `net.py` is used unchanged; the user interface is new and made for touc
 
 ![Chart in landscape](../docs/screenshots/termux-landscape.png)
 
+Without Termux: the same app as an [APK](../android/README.md).
+
 ## Install
 
 Needs [Termux](https://github.com/termux/termux-app), [Termux:GUI](https://github.com/termux/termux-gui) and
@@ -65,4 +67,4 @@ To uninstall, delete `~/binance-price`, `~/.shortcuts/tasks/Binance Price.sh` an
 | `core.py`, `indicators.py` | Logic without a user interface |
 
 Tests, without a phone: `python -m unittest discover -s termux/tests`. The user interface tests are skipped if
-`termuxgui` is not installed.
+`termuxgui` is not installed. The [APK](../android/README.md) is built from the same files.

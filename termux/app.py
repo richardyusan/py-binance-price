@@ -64,6 +64,9 @@ class Tap:
 
 
 class App:
+    EDITION = "Termux:GUI"
+    ABOUT_NOTE = f"\nSettings file: {CONFIG}"
+
     def __init__(self, conn: tg.Connection):
         self.c = conn
         self.pool = gui.BufferPool(conn)
@@ -123,7 +126,7 @@ class App:
 
         resolver, proxy = self._network(self.cfg)
         host = self.cfg["api_host"]
-        self.prices = core.Prices(self.q, host, resolver, proxy, cache_dir=APP_DIR / "cache")
+        self.prices = core.Prices(self.q, host, resolver, proxy, cache_dir=CONFIG.parent / "cache")
         self.candles = core.Candles(self.q, host, resolver, proxy)
         self.spark_worker = core.Sparks(self.q, host, resolver, proxy)
         self.workers = (self.prices, self.candles, self.spark_worker)
@@ -151,8 +154,6 @@ class App:
     # Main loop
     # ------------------------------------------------------------------
     def run(self):
-        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-            signal.signal(sig, lambda *_: self.q.put(("quit",)))
         self.guard(self.build)
         self.guard(self.flush)
         for w in self.workers:
@@ -896,7 +897,7 @@ class App:
                 items.append({"label": "Move down", "do": lambda: self.move(sym, "down")})
         items.append({"label": "Open on binance.com", "do": lambda: self.open_url(
             core.binance_url(sym, self.exchange.get(sym)))})
-        if row and shutil.which("termux-clipboard-set"):
+        if row and self.can_copy():
             price = core.fmt_price(row["lastPrice"], self.exchange.get(sym, {}).get("tick")).replace(",", "")
             items.append({"label": "Copy price", "do": lambda: self.copy(price)})
         items.append({"label": "Remove from list", "color": DOWN, "do": lambda: self.remove(sym)})
@@ -938,6 +939,10 @@ class App:
         if not self._run_tool(["termux-open-url", url]):
             self.c.toast("Cannot open the browser")
 
+    @staticmethod
+    def can_copy() -> bool:
+        return shutil.which("termux-clipboard-set") is not None
+
     def copy(self, text: str):
         if self._run_tool(["termux-clipboard-set"], text):
             self.c.toast(f"Copied {text}")
@@ -978,7 +983,7 @@ class App:
             ("action", "test", "Test connection", self.test_result or "Tries the settings above"),
             ("section", "App"),
             ("action", "reset", "Reset settings", "Your coins stay in the list"),
-            ("action", "about", "About", f"Version {core.APP_VERSION} for Termux:GUI"),
+            ("action", "about", "About", f"Version {core.APP_VERSION} for {self.EDITION}"),
         ]
         return out
 
@@ -1070,9 +1075,9 @@ class App:
             self.show_sheet("Reset all settings?", "Your coins and their order are kept.", [
                 {"label": "Reset settings", "color": DOWN, "do": self.reset_settings}, {"label": "Cancel"}])
         elif key == "about":
-            self.show_sheet(core.APP_NAME, f"Version {core.APP_VERSION}, Termux:GUI edition\n"
-                            "Live prices and charts from Binance's public market data. No account, no API key.\n"
-                            f"Settings file: {CONFIG}",
+            self.show_sheet(core.APP_NAME, f"Version {core.APP_VERSION}, {self.EDITION} edition\n"
+                            "Live prices and charts from Binance's public market data. No account, no API key."
+                            + self.ABOUT_NOTE,
                             [{"label": "Project page on GitHub", "do": lambda: self.open_url(core.APP_URL)},
                              {"label": "Close"}])
 
@@ -1154,6 +1159,8 @@ def main() -> int:
             # only meant for the connection, not for termux-open-url and the like.
             os.environ["PATH"] = ":".join(p for p in os.environ["PATH"].split(":") if not p.endswith("/gui-shim"))
             app = App(conn)
+            for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+                signal.signal(sig, lambda *_: app.q.put(("quit",)))
             try:
                 app.run()
             finally:
